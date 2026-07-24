@@ -7,6 +7,7 @@ import type { AppSettings, Attempt, Flashcard, Mastery, PriorityMode, ProgressEx
 
 type Page = 'home' | 'grid' | 'stats' | 'browser' | 'settings'
 const defaultSettings: AppSettings = normalizeSettings()
+const feedbackUrl = 'https://tally.so/embed/QKaQ57?alignLeft=1&hideTitle=1&transparentBackground=1&dynamicHeight=1&source=swur-jeopardy&appVersion=1.0.0'
 
 const percent = (value: number) => `${Math.round(value * 100)}%`
 const dateLabel = (value?: string) => value ? new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium' }).format(new Date(value)) : 'Never'
@@ -21,6 +22,7 @@ export default function App() {
   const [page, setPage] = useState<Page>('home')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [feedbackOpen, setFeedbackOpen] = useState(false)
 
   async function refresh() {
     const [nextAttempts, nextSessions, nextSettings] = await Promise.all([
@@ -104,12 +106,19 @@ export default function App() {
       {page === 'browser' && <Browser cards={cards} attempts={attempts} stats={stats} onAnswer={answerFromBrowser} />}
       {page === 'settings' && <Settings cards={cards} settings={settings} onSave={saveSettings} onRefresh={refresh} onDeck={activateDeck} />}
     </main>
+    <button className="feedback-fab" onClick={() => setFeedbackOpen(true)}>Feedback & questions</button>
     <footer>All progress stays in this browser · SWuR revision deck</footer>
+    {feedbackOpen && <FeedbackModal onClose={() => setFeedbackOpen(false)} />}
   </div>
 }
 
 function Nav({ active, children, onClick }: { active: boolean; children: React.ReactNode; onClick: () => void }) { return <button className={active ? 'active' : ''} onClick={onClick}>{children}</button> }
 function Splash({ text, error = false }: { text: string; error?: boolean }) { return <div className="splash"><span className={error ? 'error-icon' : 'loader'}>{error ? '!' : ''}</span><h1>{text}</h1>{error && <p>Check that the deck is available in the public folder, then reload.</p>}</div> }
+
+function FeedbackModal({ onClose }: { onClose: () => void }) {
+  useEffect(() => { const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose() }; window.addEventListener('keydown', closeOnEscape); return () => window.removeEventListener('keydown', closeOnEscape) }, [onClose])
+  return <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><article className="feedback-modal" role="dialog" aria-modal="true" aria-labelledby="feedback-title"><header><div><span className="eyebrow">FEEDBACK</span><h2 id="feedback-title">Questions, ideas, or corrections?</h2></div><button onClick={onClose} aria-label="Close feedback form">×</button></header><p className="feedback-privacy">This form is processed by Tally and sent to the SWuR Jeopardy maintainer. Do not include passwords or sensitive personal information.</p><iframe src={feedbackUrl} title="SWuR Jeopardy feedback form" loading="lazy" /></article></div>
+}
 
 function Home({ cards, overall, attempts, sessions, active, onStart, onResume }: { cards: Flashcard[]; overall: ReturnType<typeof aggregate>; attempts: Attempt[]; sessions: StudySession[]; active?: StudySession; onStart: (mode: StudyMode, sections?: string[]) => void; onResume: () => void }) {
   const [focusOpen, setFocusOpen] = useState(false)
