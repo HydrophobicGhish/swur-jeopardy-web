@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { db, syncDeck } from './db/database'
-import { fetchDeck, getMainSection, parseJsonl } from './logic/deck'
+import { db, replaceDeck } from './db/database'
+import { fetchDeck, getMainSection, loadActiveDeck, normalizeSettings, parseJsonl } from './logic/deck'
 import { generateGrid } from './logic/selection'
 import { aggregate, bestStreak, currentStreak, deriveCardStats } from './logic/stats'
 import type { AppSettings, Attempt, Flashcard, Mastery, PriorityMode, ProgressExport, StudyMode, StudySession } from './types'
 
 type Page = 'home' | 'grid' | 'stats' | 'browser' | 'settings'
-const defaultSettings: AppSettings = { id: 'app', priorityMode: 'mostly-core', selectedSections: [] }
+const defaultSettings: AppSettings = normalizeSettings()
 
 const percent = (value: number) => `${Math.round(value * 100)}%`
 const dateLabel = (value?: string) => value ? new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium' }).format(new Date(value)) : 'Never'
@@ -26,7 +26,7 @@ export default function App() {
     const [nextAttempts, nextSessions, nextSettings] = await Promise.all([
       db.attempts.orderBy('answeredAt').toArray(), db.sessions.orderBy('createdAt').toArray(), db.settings.get('app'),
     ])
-    setAttempts(nextAttempts); setSessions(nextSessions); setSettings(nextSettings ?? defaultSettings)
+    setAttempts(nextAttempts); setSessions(nextSessions); setSettings(normalizeSettings(nextSettings))
     const unfinished = [...nextSessions].reverse().find((session) => !session.completedAt)
     setActive(unfinished)
   }
@@ -34,7 +34,11 @@ export default function App() {
   useEffect(() => {
     void (async () => {
       try {
-        const deck = await fetchDeck(); await syncDeck(deck); setCards(deck); await refresh()
+        const storedSettings = normalizeSettings(await db.settings.get('app'))
+        const deck = await loadActiveDeck(storedSettings, await db.cards.toArray())
+        if (storedSettings.deckSource === 'bundled') await replaceDeck(deck)
+        await db.settings.put(storedSettings)
+        setCards(deck); await refresh()
       } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not start the app') }
       finally { setLoading(false) }
     })()
@@ -67,7 +71,7 @@ export default function App() {
     setAttempts((value) => [...value, { ...attempt, id }])
   }
 
-  async function saveSettings(next: AppSettings) { await db.settings.put(next); setSettings(next) }
+  async function saveSettings(next: AppSettings) { const normalized = normalizeSettings(next); await db.settings.put(normalized); setSettings(normalized) }
 
   if (loading) return <Splash text="Preparing your deck…" />
   if (error) return <Splash text={error} error />
@@ -191,12 +195,13 @@ function CardDetail({ card, stat, onClose, onAttempt }: { card: Flashcard; stat:
 function Settings({ cards, settings, onSave, onRefresh, onDeck }: { cards: Flashcard[]; settings: AppSettings; onSave: (value: AppSettings) => Promise<void>; onRefresh: () => Promise<void>; onDeck: (cards: Flashcard[]) => void }) {
   const importRef = useRef<HTMLInputElement>(null), progressRef = useRef<HTMLInputElement>(null)
   const mains = [...new Set(cards.map((card) => getMainSection(card.section)))].sort((a, b) => Number(a) - Number(b))
-  async function exportProgress() { const data: ProgressExport = { version: 1, exportedAt: new Date().toISOString(), attempts: await db.attempts.toArray(), sessions: await db.sessions.toArray(), settings: (await db.settings.get('app')) ?? defaultSettings }; download(JSON.stringify(data, null, 2), `swur-progress-${new Date().toISOString().slice(0,10)}.json`, 'application/json') }
-  async function importProgress(file?: File) { if (!file) return; try { const data = JSON.parse(await file.text()) as ProgressExport; if (data.version !== 1 || !Array.isArray(data.attempts) || !Array.isArray(data.sessions)) throw new Error('Unsupported progress file'); await db.transaction('rw', db.attempts, db.sessions, db.settings, async () => { await db.attempts.clear(); await db.sessions.clear(); await db.attempts.bulkAdd(data.attempts.map(({ id: _id, ...attempt }) => attempt)); await db.sessions.bulkPut(data.sessions); await db.settings.put(data.settings ?? defaultSettings) }); await onRefresh(); alert('Progress imported successfully.') } catch (e) { alert(e instanceof Error ? e.message : 'Could not import progress') } }
-  async function importDeck(file?: File) { if (!file) return; try { const deck = parseJsonl(await file.text()); await syncDeck(deck); onDeck(deck); alert(`${deck.length} cards imported. Existing progress was preserved.`) } catch (e) { alert(e instanceof Error ? e.message : 'Could not import deck') } }
+  async function exportProgress() { const data: ProgressExport = { version: 1, exportedAt: new Date().toISOString(), attempts: await db.attempts.toArray(), sessions: await db.sessions.toArray(), settings: normalizeSettings(await db.settings.get('app')) }; download(JSON.stringify(data, null, 2), `swur-progress-${new Date().toISOString().slice(0,10)}.json`, 'application/json') }
+  async function importProgress(file?: File) { if (!file) return; try { const data = JSON.parse(await file.text()) as ProgressExport; if (data.version !== 1 || !Array.isArray(data.attempts) || !Array.isArray(data.sessions)) throw new Error('Unsupported progress file'); const importedSettings = normalizeSettings(data.settings); importedSettings.deckSource = settings.deckSource; await db.transaction('rw', db.attempts, db.sessions, db.settings, async () => { await db.attempts.clear(); await db.sessions.clear(); await db.attempts.bulkAdd(data.attempts.map(({ id: _id, ...attempt }) => attempt)); await db.sessions.bulkPut(data.sessions); await db.settings.put(importedSettings) }); await onRefresh(); alert('Progress imported successfully. Attempts remain linked to cards by their stable IDs.') } catch (e) { alert(e instanceof Error ? e.message : 'Could not import progress') } }
+  async function importDeck(file?: File) { if (!file) return; try { const deck = parseJsonl(await file.text()); await replaceDeck(deck); await onSave({ ...settings, deckSource: 'imported' }); onDeck(deck); alert(`${deck.length} cards imported and saved in this browser. Existing progress for matching card IDs was preserved.`) } catch (e) { alert(e instanceof Error ? e.message : 'Could not import deck') } finally { if (importRef.current) importRef.current.value = '' } }
+  async function restoreBundledDeck() { if (!confirm('Restore the bundled SWuR deck? Your attempt history and other progress will be preserved.')) return; try { const deck = await fetchDeck(); await replaceDeck(deck); await onSave({ ...settings, deckSource: 'bundled' }); onDeck(deck); alert(`Bundled SWuR deck restored with ${deck.length} cards. Existing progress for matching card IDs was preserved.`) } catch (e) { alert(e instanceof Error ? e.message : 'Could not restore the bundled deck') } }
   async function reset(kind: 'sessions' | 'all') { const message = kind === 'all' ? 'Delete all attempts and session progress? This cannot be undone.' : 'Delete session history? Attempt statistics will be preserved.'; if (!confirm(message)) return; if (kind === 'all') await db.attempts.clear(); await db.sessions.clear(); await onRefresh() }
   const selected = new Set(settings.selectedSections)
-  return <div className="page content-page settings-page"><PageTitle eyebrow="LOCAL PREFERENCES" title="Settings & data" subtitle="Control selection, back up progress, or update the source deck."/><div className="settings-grid"><section className="panel"><h2>Card mix</h2><p>Choose how strongly core cards are favoured in standard grids.</p><div className="segmented">{([['core','Core only'],['mostly-core','Mostly core'],['equal','Core + detail']] as [PriorityMode,string][]).map(([value,label]) => <button className={settings.priorityMode === value ? 'active' : ''} key={value} onClick={() => onSave({...settings, priorityMode:value})}>{label}</button>)}</div><h3>Included main sections</h3><p>Leave all selected for full-deck study.</p><div className="section-toggles">{mains.map((main) => { const isActive = !settings.selectedSections.length || selected.has(main); return <button className={isActive ? 'active' : ''} key={main} onClick={() => { const base = settings.selectedSections.length ? new Set(settings.selectedSections) : new Set(mains); isActive ? base.delete(main) : base.add(main); onSave({...settings, selectedSections: base.size === mains.length ? [] : [...base]}) }}>§ {main}</button> })}</div></section><section className="panel"><h2>Backup & restore</h2><p>Export every attempt, session, and preference to a portable JSON file.</p><div className="stack-buttons"><button className="primary" onClick={exportProgress}>Export progress</button><button className="secondary" onClick={() => progressRef.current?.click()}>Import progress</button><input hidden ref={progressRef} type="file" accept=".json,application/json" onChange={(e) => importProgress(e.target.files?.[0])}/></div><hr/><h2>Flashcard deck</h2><p>{cards.length} cards loaded. Re-importing preserves progress linked to matching IDs.</p><button className="secondary" onClick={() => importRef.current?.click()}>Import JSONL deck</button><input hidden ref={importRef} type="file" accept=".jsonl,.txt" onChange={(e) => importDeck(e.target.files?.[0])}/></section><section className="panel danger-panel"><h2>Reset data</h2><p>These actions require confirmation.</p><button className="ghost" onClick={() => reset('sessions')}>Reset session history</button><button className="danger" onClick={() => reset('all')}>Reset all progress</button></section></div></div>
+  return <div className="page content-page settings-page"><PageTitle eyebrow="LOCAL PREFERENCES" title="Settings & data" subtitle="Control selection, back up progress, or update the source deck."/><aside className="local-data-notice"><b>Stored only in this browser</b><span>Your active deck, attempts, sessions, and preferences stay in this browser's IndexedDB. They are not uploaded anywhere. Export progress to move it to another browser or device.</span></aside><div className="settings-grid"><section className="panel"><h2>Card mix</h2><p>Choose how strongly core cards are favoured in standard grids.</p><div className="segmented">{([['core','Core only'],['mostly-core','Mostly core'],['equal','Core + detail']] as [PriorityMode,string][]).map(([value,label]) => <button className={settings.priorityMode === value ? 'active' : ''} key={value} onClick={() => onSave({...settings, priorityMode:value})}>{label}</button>)}</div><h3>Included main sections</h3><p>Leave all selected for full-deck study.</p><div className="section-toggles">{mains.map((main) => { const isActive = !settings.selectedSections.length || selected.has(main); return <button className={isActive ? 'active' : ''} key={main} onClick={() => { const base = settings.selectedSections.length ? new Set(settings.selectedSections) : new Set(mains); isActive ? base.delete(main) : base.add(main); onSave({...settings, selectedSections: base.size === mains.length ? [] : [...base]}) }}>§ {main}</button> })}</div></section><section className="panel"><h2>Backup & restore</h2><p>Export attempts, sessions, and preferences to a portable JSON file. Importing progress does not replace your active deck.</p><div className="stack-buttons"><button className="primary" onClick={exportProgress}>Export progress</button><button className="secondary" onClick={() => progressRef.current?.click()}>Import progress</button><input hidden ref={progressRef} type="file" accept=".json,application/json" onChange={(e) => importProgress(e.target.files?.[0])}/></div><hr/><h2>Flashcard deck</h2><p><b>{settings.deckSource === 'imported' ? 'Imported deck' : 'Bundled SWuR deck'}</b> · {cards.length} cards. Deck changes preserve attempt history, which remains associated with stable card IDs.</p><div className="stack-buttons"><button className="secondary" onClick={() => importRef.current?.click()}>Import JSONL deck</button><button className="ghost" disabled={settings.deckSource === 'bundled'} onClick={restoreBundledDeck}>Restore bundled SWuR deck</button></div><input hidden ref={importRef} type="file" accept=".jsonl,.txt" onChange={(e) => importDeck(e.target.files?.[0])}/></section><section className="panel danger-panel"><h2>Reset data</h2><p>These actions require confirmation.</p><button className="ghost" onClick={() => reset('sessions')}>Reset session history</button><button className="danger" onClick={() => reset('all')}>Reset all progress</button></section></div></div>
 }
 
 function download(content: string, name: string, type: string) { const url = URL.createObjectURL(new Blob([content], { type })); const anchor = document.createElement('a'); anchor.href = url; anchor.download = name; anchor.click(); URL.revokeObjectURL(url) }

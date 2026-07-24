@@ -2,6 +2,7 @@ export type Priority = 'core' | 'detail'
 export type Mastery = 'unseen' | 'weak' | 'learning' | 'reliable' | 'mastered'
 export type StudyMode = 'standard' | 'focus' | 'coverage' | 'weak' | 'core' | 'incorrect' | 'mistakes'
 export type PriorityMode = 'core' | 'mostly-core' | 'equal'
+export type DeckSource = 'bundled' | 'imported'
 
 export interface Flashcard {
   id: string
@@ -55,6 +56,7 @@ export interface AppSettings {
   id: 'app'
   priorityMode: PriorityMode
   selectedSections: string[]
+  deckSource: DeckSource
 }
 
 export interface ProgressExport {

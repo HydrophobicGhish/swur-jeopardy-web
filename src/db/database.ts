@@ -15,6 +15,9 @@ class SWuRDatabase extends Dexie {
 
 export const db = new SWuRDatabase()
 
-export async function syncDeck(cards: Flashcard[]) {
-  await db.cards.bulkPut(cards)
+export async function replaceDeck(cards: Flashcard[]) {
+  await db.transaction('rw', db.cards, async () => {
+    await db.cards.clear()
+    await db.cards.bulkPut(cards)
+  })
 }

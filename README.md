@@ -20,6 +20,10 @@ npm run preview
 
 Run the unit tests with `npm test`.
 
+## GitHub Pages
+
+Pushes to `main` run the test suite, build the app, and deploy `dist` to GitHub Pages. The production build uses `/swur-jeopardy-web/` as its base path; local development continues to use `/`.
+
 ## Windows Start Menu shortcut
 
 Install a **SWuR Jeopardy** shortcut, following the same pattern as Dashy:
@@ -46,9 +50,11 @@ opens the existing app without starting another process.
 - Validated manual JSONL deck import that preserves matching progress
 - Responsive, keyboard-accessible interface
 
-## Deck import
+## Local data and deck import
 
-The initial deck is loaded automatically from `public/SWuR_Flashcards_FINAL.jsonl`. Each non-empty line must be a JSON object with a unique `id` and all fields described in the project brief. A replacement deck can be loaded from Settings; existing attempts remain linked by card ID.
+The initial deck is loaded automatically from `public/SWuR_Flashcards_FINAL.jsonl`. Each non-empty line must be a JSON object with a unique `id` and all fields described in the project brief. A replacement deck can be loaded from Settings and remains active after reload; Settings can also restore the bundled SWuR deck.
+
+Decks, attempts, sessions, and preferences are stored only in that browser's IndexedDB. Existing attempts remain linked by stable card ID when decks change. Progress export/import transfers attempts, sessions, and preferences without replacing the active deck, so import the matching JSONL deck separately when moving custom-deck progress to another browser.
 
 ## Selection algorithm
 

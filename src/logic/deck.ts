@@ -1,4 +1,4 @@
-import type { Flashcard } from '../types'
+import type { AppSettings, Flashcard } from '../types'
 
 const required = ['id', 'section', 'chapter', 'source', 'type', 'priority', 'front', 'back', 'tags', 'difficulty'] as const
 
@@ -27,8 +27,22 @@ export function parseJsonl(text: string): Flashcard[] {
   return cards
 }
 
-export async function fetchDeck(url = '/SWuR_Flashcards_FINAL.jsonl'): Promise<Flashcard[]> {
+export async function fetchDeck(url = `${import.meta.env.BASE_URL}SWuR_Flashcards_FINAL.jsonl`): Promise<Flashcard[]> {
   const response = await fetch(url)
   if (!response.ok) throw new Error(`Could not load deck (${response.status})`)
   return parseJsonl(await response.text())
+}
+
+export function normalizeSettings(settings?: Partial<AppSettings>): AppSettings {
+  return {
+    id: 'app',
+    priorityMode: settings?.priorityMode ?? 'mostly-core',
+    selectedSections: Array.isArray(settings?.selectedSections) ? settings.selectedSections : [],
+    deckSource: settings?.deckSource === 'imported' ? 'imported' : 'bundled',
+  }
+}
+
+export async function loadActiveDeck(settings: AppSettings, storedCards: Flashcard[]): Promise<Flashcard[]> {
+  if (settings.deckSource === 'imported' && storedCards.length) return storedCards
+  return fetchDeck()
 }
