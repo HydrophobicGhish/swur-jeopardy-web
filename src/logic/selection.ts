@@ -45,8 +45,8 @@ function priorityFactor(card: Flashcard, mode: PriorityMode): number {
 
 export function generateGrid(cards: Flashcard[], attempts: Attempt[], stats: Map<string, CardStats>, previous: StudySession | undefined, mode: StudyMode, priorityMode: PriorityMode, selectedMain: string[], random: Random = Math.random): StudySession {
   const allowed = cards.filter((card) => (!selectedMain.length || selectedMain.includes(card.section.split('.')[0])) && priorityFactor(card, mode === 'core' ? 'core' : priorityMode) > 0)
-  if (mode === 'incorrect' && previous) {
-    const missed = previous.cardIds.filter((id) => previous.answers[id] === false && allowed.some((card) => card.id === id))
+  if (mode === 'incorrect') {
+    const missed = previous?.cardIds.filter((id) => previous.answers[id] === false && allowed.some((card) => card.id === id)) ?? []
     const sections = [...new Set(missed.map((id) => cards.find((card) => card.id === id)!.section))]
     return makeSession(sections.map((section) => ({ section, cardIds: missed.filter((id) => cards.find((card) => card.id === id)!.section === section) })), mode)
   }
